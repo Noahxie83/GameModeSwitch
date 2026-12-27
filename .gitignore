@@ -1,0 +1,22 @@
+# Runtime state, backups, reports, and personal preferences (NEVER commit)
+state/
+auto-config.json
+lazy-config.json
+*.tmp
+*.bak
+*.bak.*
+
+# Build outputs (publish binaries via GitHub Releases instead)
+*.exe
+*.pdb
+*.dll
+
+# Local legacy prototypes kept only on disk
+legacy/
+
+# Editor / OS artifacts
+.vscode/
+.vs/
+*.user
+Thumbs.db
+Desktop.ini
