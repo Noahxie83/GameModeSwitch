@@ -903,6 +903,7 @@ namespace GameModeSwitchApp
         public string Tip = "";
         public bool On;
         public bool IsProxy;
+        public bool DefaultExcluded;
         public bool Running;
         public Tone Dot;
         public AppEntry Entry;

@@ -15,7 +15,7 @@
 
 - `systemProxy.before.values`：`ProxyEnable`、`ProxyServer`、`ProxyOverride`、`AutoConfigURL` 的是否存在标记（`exists`）、注册表值类型（`kind`）和原始值（`value`）。
 - `apps`：已识别的白名单应用名称、进程名、`executablePath`（程序路径）和关闭/恢复结果（本工具**不采集、不保存**进程 `commandLine`）。
-- `services`：被临时停止的白名单服务（`SunshineService` / `Deskflow`）及停/启结果。
+- `services`：被临时停止的白名单服务（`SunshineService` / `Deskflow` / `Tailscale`）及停/启结果。
 
 > 若 `state\backup-latest.json` 损坏或无法读取，程序会阻止新的切换操作以避免覆盖原始状态；请先手动备份该文件，按下面步骤恢复完代理与服务后再移走或删除损坏文件。
 
@@ -30,10 +30,10 @@
    - 若 `AutoConfigURL.exists` 为 `true` 且有值，重新开启并填回 `AutoConfigURL.value`。
 5. 若修改后浏览器仍未生效，关闭并重新打开浏览器或相关应用即可。
 
-## 3. 手动恢复 Sunshine / Deskflow 服务
+## 3. 手动恢复 Sunshine / Deskflow / Tailscale 服务
 
 1. 按 `Win + R` 输入 `services.msc` 回车，打开 Windows **服务** 管理器。
-2. 找到 **`Sunshine Service`**（服务名 `SunshineService`）或 **`Deskflow`**，若状态不是“正在运行”，右键选择 **启动**。
+2. 找到 **`Sunshine Service`**（服务名 `SunshineService`）、**`Deskflow`** 或 **`Tailscale`**，若状态不是“正在运行”，右键选择 **启动**。
 3. 本工具不会修改服务启动类型，原有 `Automatic` / `Manual` 设置会保持不变。
 
 ## 4. 手动恢复普通软件
@@ -47,6 +47,6 @@
 - **为什么托盘里的软件没有退出？**
   本工具仅使用正规关闭主窗口（`CloseMainWindow`），绝不强制杀进程。缩在系统托盘、无主窗口或超时未响应的应用会保留运行，需要彻底退出时请右键托盘图标手动退出。
 - **为什么停止/恢复服务会弹 UAC？**
-  主程序以普通权限运行；仅在需要临时 `Stop()` / `Start()` 硬编码白名单中的 `SunshineService` 或 `Deskflow` 时，才会通过 Windows UAC 申请一次管理员授权。取消授权会跳过该服务且保持其运行。
+  主程序以普通权限运行；仅在需要临时 `Stop()` / `Start()` 硬编码白名单中的 `SunshineService`、`Deskflow` 或 `Tailscale` 时，才会通过 Windows UAC 申请一次管理员授权。取消授权会跳过该服务且保持其运行。
 - **本工具会改动安全软件、驱动或反作弊组件吗？**
   不会。本工具从不触碰任何安全服务、反作弊组件、驱动程序、防火墙或系统日志。

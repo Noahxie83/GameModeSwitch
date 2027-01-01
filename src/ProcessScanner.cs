@@ -26,6 +26,16 @@ namespace GameModeSwitchApp
             catch (Exception) { return false; }
         }
 
+        internal static string GetExecutablePathSafe(Process process)
+        {
+            return ExecutablePath(process);
+        }
+
+        internal static long GetStartTicksSafe(Process process)
+        {
+            return StartTicks(process);
+        }
+
         private static string ExecutablePath(Process process)
         {
             if (process == null) return "";
@@ -179,6 +189,10 @@ namespace GameModeSwitchApp
         public static string Close(MatchedProcess match, int timeoutSeconds, out string error)
         {
             error = "";
+            if (string.Equals(match.processName, "sunshine-gui", IgnoreCase))
+            {
+                return CloseSunshineGui(match, timeoutSeconds, out error);
+            }
             if (!match.hasMainWindow) return "NoMainWindow";
             bool sent = false;
             try
@@ -208,7 +222,80 @@ namespace GameModeSwitchApp
             }
         }
 
+        // Cleanly exits the Tauri tray shell (sunshine-gui.exe) strictly via WM_CLOSE / WM_QUIT
+        // posted to its own verified windows/event-loop thread (never Process.Kill).
+        private static string CloseSunshineGui(MatchedProcess match, int timeoutSeconds, out string error)
+        {
+            error = "";
+            bool sent = false;
+            try
+            {
+                using (Process process = Process.GetProcessById(match.pid))
+                using (Process self = Process.GetCurrentProcess())
+                {
+                    if (process.Id == self.Id || process.SessionId == 0 || process.SessionId != self.SessionId ||
+                        !string.Equals(process.ProcessName, "sunshine-gui", IgnoreCase) ||
+                        !IsAppPath("sunshine-gui", match.executablePath) ||
+                        !string.Equals(ExecutablePath(process), match.executablePath, IgnoreCase) ||
+                        (match.startTimeUtcTicks != 0 && StartTicks(process) != match.startTimeUtcTicks))
+                        return "PidReusedSkipped";
+                    if (process.HasExited) return "AlreadyExited";
+
+                    List<IntPtr> tauriWindows = new List<IntPtr>();
+                    List<uint> trayThreads = new List<uint>();
+                    NativeMethods.EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
+                    {
+                        uint wndPid;
+                        uint tid = NativeMethods.GetWindowThreadProcessId(hWnd, out wndPid);
+                        if (wndPid != (uint)match.pid) return true;
+                        StringBuilder cls = new StringBuilder(128);
+                        NativeMethods.GetClassName(hWnd, cls, cls.Capacity);
+                        string c = cls.ToString();
+                        if (c.IndexOf("Tauri", IgnoreCase) >= 0)
+                        {
+                            tauriWindows.Add(hWnd);
+                            if (tid != 0 && !trayThreads.Contains(tid)) trayThreads.Add(tid);
+                        }
+                        else if (string.Equals(c, "tray_icon_app", IgnoreCase) ||
+                                 string.Equals(c, "global_hotkey_app", IgnoreCase))
+                        {
+                            if (tid != 0 && !trayThreads.Contains(tid)) trayThreads.Add(tid);
+                        }
+                        return true;
+                    }, IntPtr.Zero);
+
+                    for (int i = 0; i < tauriWindows.Count; i++)
+                    {
+                        if (NativeMethods.PostMessage(tauriWindows[i], NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero))
+                            sent = true;
+                    }
+                    if (sent && process.WaitForExit(1500)) return "ClosedGracefully";
+
+                    for (int i = 0; i < trayThreads.Count; i++)
+                    {
+                        if (NativeMethods.PostThreadMessage(trayThreads[i], NativeMethods.WM_QUIT, IntPtr.Zero, IntPtr.Zero))
+                            sent = true;
+                    }
+                    if (!sent) return "NoMainWindow";
+                    int waitMs = Math.Max(3000, Math.Min(timeoutSeconds * 1000, 8000));
+                    return process.WaitForExit(waitMs) ? "ClosedGracefully" : "TimeoutStillRunning";
+                }
+            }
+            catch (ArgumentException) { return sent ? "CloseUnconfirmed" : "AlreadyExited"; }
+            catch (InvalidOperationException) { return sent ? "CloseUnconfirmed" : "AlreadyExited"; }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return sent ? "CloseUnconfirmed" : "Error";
+            }
+        }
+
         public static string Restart(string processName, string path, AutoConfig config)
+        {
+            return Restart(processName, path, config, false);
+        }
+
+        public static string Restart(string processName, string path, AutoConfig config, bool elevated)
         {
             if (!IsAppPath(processName, path)) return "ManualMissingPath";
             if (IsExecutableRunning(processName, path)) return "SkippedAlreadyRunning";
@@ -217,7 +304,15 @@ namespace GameModeSwitchApp
                 throw new InvalidOperationException("程序未列入内置或自定义名单，请手动启动后重试。");
             ProcessStartInfo info = new ProcessStartInfo(path);
             info.WorkingDirectory = Path.GetDirectoryName(path);
-            info.UseShellExecute = false;
+            if (elevated && string.Equals(processName, "v2rayN", IgnoreCase))
+            {
+                info.UseShellExecute = true;
+                info.Verb = "runas";
+            }
+            else
+            {
+                info.UseShellExecute = false;
+            }
             using (Process started = Process.Start(info))
             {
                 if (started == null) throw new IOException("未能启动程序。");

@@ -1,6 +1,6 @@
 # GameModeSwitch · 游戏模式开关
 
-一个轻量、透明、可恢复的 Windows 桌面小工具：一键正规退出已识别的远程控制 / 代理客户端，临时关闭当前用户（HKCU）系统代理，并可按需临时停启白名单内的串流 / 键鼠共享服务（`SunshineService`、`Deskflow`），游戏结束后一键恢复原状。
+一个轻量、透明、可恢复的 Windows 桌面小工具：一键正规退出已识别的远程控制 / 代理客户端，临时关闭当前用户（HKCU）系统代理，并可按需临时停启白名单内的串流 / 键鼠共享 / 组网服务（`SunshineService`、`Deskflow`、`Tailscale`），游戏结束后一键恢复原状。
 
 零第三方依赖，仅使用 Windows 自带的 `.NET Framework 4.x` 编译器（`csc.exe`）构建，单文件约 126 KB，界面清爽、无黑框。
 
@@ -12,7 +12,7 @@
   - 修改首个代理注册表值或停止服务前，先原子写入原始状态、精确 `RegistryValueKind`、PID 启动时间校验（`startTimeUtcTicks`）和 `restorePending` 标记到 `state\backup-latest.json`。
   - 若存在未恢复或无法读取的备份，自动禁用切换按钮，绝不覆盖旧备份。
   - 支持幂等断点重试恢复：已完成项自动跳过；已在运行的服务/软件不重复启动。
-- **独立 UAC 最小提权**：主界面始终以普通权限运行，只有实际需要临时 `Stop()` / `Start()` `SunshineService` 或 `Deskflow` 时才拉起受限子命令 `--service-op` 请求一次 Windows UAC 确认（取消授权安全跳过，结果文件限定在 `state\service-op-*.json`）。
+- **独立 UAC 最小提权**：主界面始终以普通权限运行，只有实际需要临时 `Stop()` / `Start()` `SunshineService`、`Deskflow` 或 `Tailscale` 时才拉起受限子命令 `--service-op` 请求一次 Windows UAC 确认（取消授权安全跳过，结果文件限定在 `state\service-op-*.json`）。
 - **简洁清爽的原生 WinForms UI**：自定义圆角卡片、平滑拨动开关、状态胶囊、分段视图（`已检测` / `全部支持`）、可折叠操作记录、自绘确认对话框（默认焦点在“取消”，回车与 `Esc` 均取消）及 DPI 缩放适配。
 
 ## 安全边界
@@ -20,7 +20,7 @@
 本工具仅做用户主动确认的普通应用与系统代理管理：
 
 - 仅调用 `CloseMainWindow()` 正规关闭主窗口，**绝不强杀进程**（无主窗口/驻留托盘或超时的进程会保留运行并在报告中提示）。
-- **绝不修改 Windows 服务启动类型**，仅允许临时 `Stop()` / `Start()` 硬编码白名单中的 `SunshineService` 与 `Deskflow` 两项服务。
+- **绝不修改 Windows 服务启动类型**，仅允许临时 `Stop()` / `Start()` 硬编码白名单中的 `SunshineService`、`Deskflow` 与 `Tailscale` 三项服务。
 - **不采集、不落盘进程 `CommandLine`**（仅通过 `QueryFullProcessImageName` / `MainModule.FileName` 读取可执行文件路径）。
 - **不涉及**反作弊检测/规避、隐藏进程、无差别杀后台、驱动、防火墙、安全服务、WinHTTP 或系统日志操作。
 
@@ -29,7 +29,7 @@
 - **远程控制 / 串流 / 键鼠共享**：ToDesk、向日葵 (Sunlogin)、TeamViewer、AnyDesk、RustDesk、Parsec、RayLink、UU远程 (GameViewer)、VNC Viewer、NoMachine、Splashtop、Sunshine（含 `sunshine-gui`）、Deskflow
 - **代理客户端**：Clash Verge（含 Rev / 常见别名）、Clash for Windows、FlClash、Clash Nyanpasu、Clash Mi、Mihomo Party、v2rayN、v2rayW、Shadowsocks、ShadowsocksR、NekoBox、NekoRay、Karing、Hiddify、sing-box、Qv2ray、Proxifier、Netch、SSTap
 - **系统代理**：当前用户 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`（`ProxyEnable`、`ProxyServer`、`ProxyOverride`、`AutoConfigURL`）
-- **白名单 Windows 服务（可选临时停/启，不改启动类型）**：`SunshineService`、`Deskflow`
+- **白名单 Windows 服务（可选临时停/启，不改启动类型）**：`SunshineService`、`Deskflow`、`Tailscale`（停止 `Tailscale` 会断开所有组网/SSH/配对连接，确认弹窗会单独提醒）
 
 ## 使用方法
 
@@ -39,7 +39,7 @@
 4. 点击 **`进入游戏模式`**，核对确认对话框中的每一项与断连提醒后点击执行。
 5. 游戏结束后点击 **`一键恢复原状`**，自动恢复系统代理原值、重启临时停止的服务并重新打开由本工具正规退出的窗口程序。
 
-> **关于 TUN 模式与托盘程序**：本工具只管理 Windows 系统代理，**不会**修改 `v2rayN` / Clash 等客户端的 TUN 虚拟网卡开关。若你开启了 TUN 模式，请勿强杀代理客户端（可能遗留路由/DNS 异常）；建议在客户端内为常用游戏配置直连规则，或在游戏前从托盘菜单手动关闭 TUN / 退出客户端。
+> **关于 TUN 模式、`v2rayN` 与 `sunshine-gui` 托盘**：对于以管理员身份运行的 `v2rayN`，进入游戏模式时会与白名单服务合并弹出一次 UAC 确认，仅向 `v2rayN` 自身窗口发送 `WM_QUERYENDSESSION` + `WM_ENDSESSION` 触发其内置 `Current_SessionEnding → AppExitAsync` 正常退出流程，自动清理代理与 TUN 核心（如 `sing-box`），**绝不强杀、绝不使用系统广播**；若 `v2rayN` 原先为管理员运行，恢复时会按原权限重新拉起。对于 `sunshine-gui.exe` 纯托盘壳，会向其自身的 Tauri 窗口/事件循环线程发送 `WM_CLOSE` / `WM_QUIT` 正常退出（不强杀，不碰 `Sunshine.exe` 或 `sunshinesvc.exe`）。其他代理客户端的 TUN 开关本工具不会直接修改。
 
 ## 从源码编译
 

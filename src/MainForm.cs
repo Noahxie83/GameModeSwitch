@@ -149,7 +149,7 @@ namespace GameModeSwitchApp
                 button.Font = Theme.Caption;
 
             footer = MakeLine();
-            footer.Text = "仅处理已确认的代理、软件窗口与 Sunshine/Deskflow 临时停启（不改启动类型），不强杀、不碰安全软件。";
+            footer.Text = "仅处理已确认的代理、软件窗口与白名单服务临时停启（不改启动类型），不强杀、不碰安全软件。";
 
             Controls.AddRange(new Control[] {
                 header, summary, enableButton, restoreButton, listCard, logCard,
@@ -300,6 +300,7 @@ namespace GameModeSwitchApp
             if (!CanEdit) return;
             bool include = !row.On;
             if (row.IsProxy) config.excludeSystemProxy = !include;
+            else if (row.DefaultExcluded) config.SetServiceIncluded(row.Key, include);
             else config.SetExcluded(row.Key, !include);
             if (SavePreferences()) AppendLog((include ? "进入时会处理：" : "已设为保留：") + row.Name, Tone.Neutral);
             RefreshAll(false);
@@ -414,8 +415,25 @@ namespace GameModeSwitchApp
             {
                 pill = "待恢复";
                 tone = Tone.Warn;
-                headline = "原状待恢复";
-                hint = "备份保存于 " + SavedAt(backup) + "。恢复后才能再次进入游戏模式。" +
+                int stoppedServices = backup.RemainingServices.Count;
+                int closedApps = backup.RemainingApps.Count;
+                List<string> doneParts = new List<string>();
+                if (stoppedServices > 0) doneParts.Add("已停 " + stoppedServices + " 个服务");
+                if (closedApps > 0) doneParts.Add("已关 " + closedApps + " 个软件");
+                if (backup.RestoreProxy) doneParts.Add("已记录系统代理");
+                headline = doneParts.Count > 0 ? (string.Join("、", doneParts.ToArray()) + "，待恢复") : "原状待恢复";
+
+                bool v2StillAlive = false;
+                if (scan != null)
+                {
+                    foreach (MatchedAppGroup group in scan.Groups)
+                        if (group.RunningCount > 0 &&
+                            (string.Equals(group.Entry.processName, "v2rayN", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(group.Entry.processName, "sing-box", StringComparison.OrdinalIgnoreCase)))
+                            v2StillAlive = true;
+                }
+                hint = "备份保存于 " + SavedAt(backup) + "。" +
+                    (v2StillAlive ? "v2rayN / sing-box 仍在运行，系统代理可能被重新开启。" : "恢复后才能再次进入游戏模式。") +
                     (configError == null ? "" : "偏好设置无法读取，列表已停用。");
             }
             else if (configError != null)
@@ -524,7 +542,8 @@ namespace GameModeSwitchApp
             AppRow row = new AppRow();
             row.Key = svc.Entry.key;
             row.Name = svc.Entry.displayName;
-            row.TypeText = "远程服务";
+            row.TypeText = svc.Entry.type == "network" ? "组网服务" : "远程服务";
+            row.DefaultExcluded = svc.Entry.defaultExcluded;
             row.On = !svc.Excluded;
             row.Running = svc.IsRunning;
             if (!svc.Readable)
@@ -534,8 +553,14 @@ namespace GameModeSwitchApp
             }
             else if (svc.IsRunning)
             {
-                row.Dot = row.On ? Tone.Accent : Tone.Good;
-                row.Meta = row.On ? "运行中 · 临时停止（需 UAC，不改启动类型）" : "运行中 · 保留运行";
+                bool isTailscale = string.Equals(svc.Entry.serviceName, "Tailscale", StringComparison.OrdinalIgnoreCase);
+                row.Dot = row.On ? (isTailscale ? Tone.Warn : Tone.Accent) : Tone.Good;
+                if (isTailscale)
+                    row.Meta = row.On
+                        ? "运行中 · 临时停止（会断开 Tailscale 组网，需 UAC）"
+                        : "运行中 · 保留运行";
+                else
+                    row.Meta = row.On ? "运行中 · 临时停止（需 UAC，不改启动类型）" : "运行中 · 保留运行";
             }
             else
             {
@@ -563,8 +588,16 @@ namespace GameModeSwitchApp
             }
             else if (group.MainWindowCount == 0)
             {
-                row.Dot = row.On ? Tone.Warn : Tone.Good;
-                row.Meta = "仅托盘/无主窗口 · " + (row.On ? "需手动退出" : "保留运行");
+                bool isV2RayN = string.Equals(entry.processName, "v2rayN", StringComparison.OrdinalIgnoreCase);
+                bool isSunshineGui = string.Equals(entry.processName, "sunshine", StringComparison.OrdinalIgnoreCase) &&
+                    group.ExecutablePath.EndsWith("sunshine-gui.exe", StringComparison.OrdinalIgnoreCase);
+                row.Dot = (row.On && !isV2RayN && !isSunshineGui) ? Tone.Warn : Tone.Good;
+                if (isV2RayN)
+                    row.Meta = row.On ? "仅托盘 · 将发官方退出通知（需 UAC，不强杀）" : "仅托盘 · 保留运行";
+                else if (isSunshineGui)
+                    row.Meta = row.On ? "仅托盘 · 将发退出通知（不强杀）" : "仅托盘 · 保留运行";
+                else
+                    row.Meta = "仅托盘/无主窗口 · " + (row.On ? "需手动退出" : "保留运行");
             }
             else
             {
@@ -612,24 +645,46 @@ namespace GameModeSwitchApp
                 items.Add(new PlanItem("关闭 Windows 系统代理",
                     "当前：" + confirmed.Proxy.GetSummaryText() + "。原设置会先保存。", "", Tone.Accent));
             int left = 0;
+            bool hasV2RayN = false;
             foreach (MatchedProcess match in confirmed.Included)
             {
+                if (string.Equals(match.processName, "v2rayN", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasV2RayN = true;
+                    items.Add(new PlanItem("退出 " + match.name,
+                        "向 v2rayN 主窗口发送官方会话退出通知以清理代理/TUN（需 UAC，不强杀）。" + Environment.NewLine +
+                        match.executablePath, "PID " + match.pid, Tone.Accent));
+                    continue;
+                }
+                if (string.Equals(match.processName, "sunshine-gui", StringComparison.OrdinalIgnoreCase))
+                {
+                    items.Add(new PlanItem("退出 " + match.name,
+                        "向 Sunshine 托盘壳发送退出通知（WM_CLOSE / WM_QUIT，不强杀）。" + Environment.NewLine +
+                        match.executablePath, "PID " + match.pid, Tone.Accent));
+                    continue;
+                }
                 if (!match.hasMainWindow) left++;
                 items.Add(match.hasMainWindow
                     ? new PlanItem("关闭 " + match.name, match.executablePath, "PID " + match.pid, Tone.Accent)
                     : new PlanItem("保留 " + match.name, "没有主窗口，不会自动退出，需手动检查。" + Environment.NewLine +
                         match.executablePath, "PID " + match.pid, Tone.Warn));
             }
+            bool stoppingTailscale = false;
             foreach (MatchedService svc in confirmed.IncludedServices)
             {
+                if (string.Equals(svc.Entry.serviceName, "Tailscale", StringComparison.OrdinalIgnoreCase))
+                    stoppingTailscale = true;
                 items.Add(new PlanItem("临时停止 " + svc.Entry.displayName,
-                    "服务名：" + svc.Entry.serviceName + "。仅临时停止，不会修改启动类型，恢复时自动重新启动。", "需 UAC", Tone.Accent));
+                    "服务名：" + svc.Entry.serviceName + "。仅临时停止，不会修改启动类型，恢复时自动重新启动。", "需 UAC",
+                    string.Equals(svc.Entry.serviceName, "Tailscale", StringComparison.OrdinalIgnoreCase) ? Tone.Warn : Tone.Accent));
             }
 
             List<Callout> notes = new List<Callout>();
             notes.Add(new Callout("远程桌面、代理、键鼠共享和 SSH 连接可能立即中断。如果你正在远程操作这台电脑，确认后可能失去连接。", Tone.Warn));
-            if (confirmed.IncludedServices.Count > 0)
-                notes.Add(new Callout("临时停止后台服务时会弹出一次 Windows UAC 管理员确认框。如果不授权，对应服务会保持运行。", Tone.Accent));
+            if (stoppingTailscale)
+                notes.Add(new Callout("已开启停止 Tailscale 组网服务：所有 Tailscale 内网设备、SSH 与配对连接会立即断开，恢复后再重新连接。", Tone.Warn));
+            if (confirmed.IncludedServices.Count > 0 || hasV2RayN)
+                notes.Add(new Callout("退出 v2rayN 与临时停止后台服务会合并弹出一次 Windows UAC 管理员确认框。如果不授权，这些项会保持运行。", Tone.Accent));
             if (left > 0)
                 notes.Add(new Callout(items.Count == left
                     ? "以上进程都没有主窗口，本次不会关闭任何软件。请从托盘手动退出。"
@@ -774,7 +829,9 @@ namespace GameModeSwitchApp
             "AlreadyExited", "之前已退出",
             "SkippedAlreadyRunning", "已在运行，无需打开",
             "ServiceAlreadyRunning", "服务已在运行，无需启动",
-            "UserCancelledUac", "已取消管理员授权，服务保持运行",
+            "UserCancelledUac", "已取消管理员授权，相关项保持运行",
+            "V2RayNWindowNotFound", "未找到 v2rayN 主窗口，请从托盘右键退出",
+            "V2RayNExitMenuNotFound", "未找到 v2rayN 退出菜单，请从托盘右键退出",
             "ServiceNotFound", "未找到该服务，需手动检查",
             "StopTimeout", "等待服务停止超时，需手动检查",
             "StartTimeout", "等待服务启动超时，需手动检查",

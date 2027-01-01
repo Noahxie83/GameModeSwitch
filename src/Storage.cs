@@ -48,6 +48,11 @@ namespace GameModeSwitchApp
                     JsonHelper.Require(key is string, "excludedKeys");
                     config.SetExcluded(((string)key).Trim(), true);
                 }
+                foreach (object key in JsonHelper.Optional<System.Collections.IList>(data, "includedServiceKeys", new object[0]))
+                {
+                    JsonHelper.Require(key is string, "includedServiceKeys");
+                    config.SetServiceIncluded(((string)key).Trim(), true);
+                }
                 if (data.ContainsKey("customApps"))
                 {
                     List<AppEntry> presets = SafeCatalog.Presets();
@@ -84,7 +89,9 @@ namespace GameModeSwitchApp
             string next = JsonHelper.Serialize(new JsonObject {
                 { "version", config.version }, { "excludeSystemProxy", config.excludeSystemProxy },
                 { "closeTimeoutSeconds", config.closeTimeoutSeconds },
-                { "excludedKeys", config.excludedKeys }, { "customApps", custom }
+                { "excludedKeys", config.excludedKeys },
+                { "includedServiceKeys", config.includedServiceKeys },
+                { "customApps", custom }
             });
             JsonHelper.WriteAtomic(path, next, source);
             source = next;
@@ -137,7 +144,8 @@ namespace GameModeSwitchApp
 
         private static readonly string[] CloseResults = {
             "Pending", "CloseRequested", "NoMainWindow", "PidReusedSkipped", "AlreadyExited",
-            "CloseRejected", "ClosedGracefully", "TimeoutStillRunning", "CloseUnconfirmed", "Error"
+            "CloseRejected", "ClosedGracefully", "TimeoutStillRunning", "CloseUnconfirmed", "Error",
+            "V2RayNWindowNotFound", "V2RayNExitMenuNotFound", "UserCancelledUac"
         };
 
         private static BackupLoadResult Decode(string source)

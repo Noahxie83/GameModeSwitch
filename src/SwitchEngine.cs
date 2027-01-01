@@ -157,41 +157,62 @@ namespace GameModeSwitchApp
             }
             else if (scan.ManageProxy) operation.Proxy["action"] = "AlreadyOff";
 
+            // Run elevated batch FIRST (official v2rayN menu exit + allowlisted services) in one UAC prompt.
+            int v2Index = -1;
+            MatchedProcess v2Target = null;
             for (int i = 0; i < operation.Apps.Count; i++)
             {
-                JsonObject app = operation.Apps[i];
-                MatchedProcess match = scan.Included[i];
-                if (match.hasMainWindow)
+                if (string.Equals(scan.Included[i].processName, "v2rayN", StringComparison.OrdinalIgnoreCase))
                 {
-                    // A crash between the request and confirmation leaves a visible, uncertain
-                    // item. Never infer a successful close from PID disappearance alone.
-                    app["closeResult"] = "CloseRequested";
-                    backups.Checkpoint(state);
+                    v2Index = i;
+                    v2Target = scan.Included[i];
+                    break;
                 }
-                string error;
-                string result = ProcessScanner.Close(match, scan.TimeoutSeconds, out error);
-                app["closeResult"] = result;
-                app["error"] = error;
-                backups.Checkpoint(state);
-                string line = match.name + " (PID=" + match.pid + ") " + result + " " + error;
-                if (result == "ClosedGracefully" || result == "AlreadyExited") operation.Report(line);
-                else operation.Warn(line);
             }
 
-            if (operation.Services.Count > 0)
+            if (v2Target != null || operation.Services.Count > 0)
             {
-                List<string> names = new List<string>();
+                List<string> svcNames = new List<string>();
                 for (int i = 0; i < operation.Services.Count; i++)
-                    names.Add((string)operation.Services[i]["serviceName"]);
-                operation.Report("正在请求临时停止后台服务（如需授权，请确认 Windows UAC 提示）...");
-                Dictionary<string, ServiceOpItemResult> stopResults = SafeServiceController.ExecuteBatch("stop", names, directory);
+                    svcNames.Add((string)operation.Services[i]["serviceName"]);
+
+                if (v2Target != null)
+                {
+                    JsonObject v2App = operation.Apps[v2Index];
+                    v2App["closeResult"] = "CloseRequested";
+                    backups.Checkpoint(state);
+                    operation.Report("正在通过 v2rayN 官方退出菜单关闭并临时停止后台服务（仅需一次 Windows UAC 确认）...");
+                }
+                else
+                {
+                    operation.Report("正在请求临时停止后台服务（如需授权，请确认 Windows UAC 提示）...");
+                }
+
+                ElevatedBatchResult batch = SafeServiceController.ExecuteEnableBatch(svcNames, v2Target, directory);
+
+                if (v2Target != null)
+                {
+                    JsonObject v2App = operation.Apps[v2Index];
+                    V2RayNExitResult v2Res = batch.V2RayN;
+                    string act = v2Res != null ? v2Res.Action : "Error";
+                    string err = v2Res != null ? v2Res.Error : "未收到 v2rayN 退出结果。";
+                    v2App["closeResult"] = act;
+                    v2App["error"] = err;
+                    if (v2Res != null && v2Res.WasElevated)
+                        v2App["relaunchElevated"] = true;
+                    backups.Checkpoint(state);
+                    string v2Line = v2Target.name + " (PID=" + v2Target.pid + ") " + act + " " + err;
+                    if (act == "ClosedGracefully" || act == "AlreadyExited") operation.Report(v2Line);
+                    else operation.Warn(v2Line);
+                }
+
                 for (int i = 0; i < operation.Services.Count; i++)
                 {
                     JsonObject svc = operation.Services[i];
                     string svcName = (string)svc["serviceName"];
                     string display = (string)svc["displayName"];
                     ServiceOpItemResult r;
-                    stopResults.TryGetValue(svcName, out r);
+                    batch.Services.TryGetValue(svcName, out r);
                     ServiceEntry entry = SafeServiceController.FindByName(svcName);
                     MatchedService live = entry == null ? null : SafeServiceController.Probe(entry, false);
                     if (live != null && live.Exists && live.Readable && !live.IsRunning)
@@ -220,6 +241,68 @@ namespace GameModeSwitchApp
                     }
                     backups.Checkpoint(state);
                 }
+            }
+
+            // Re-ensure system proxy stays disabled if v2rayN rewrote it while shutting down.
+            if (proxy["modified"] is bool && (bool)proxy["modified"])
+            {
+                try
+                {
+                    ProxySnapshot liveProxy = ProxyController.Scan();
+                    if (liveProxy.IsActive())
+                    {
+                        bool reAttempted;
+                        ProxyController.Disable(liveProxy, out reAttempted);
+                        if (reAttempted) operation.Notify();
+                        operation.Report("已再次关闭退出期间写回的 Windows 系统代理。");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    operation.Warn("退出后复查系统代理失败：" + ex.Message);
+                }
+            }
+
+            for (int i = 0; i < operation.Apps.Count; i++)
+            {
+                if (i == v2Index) continue;
+                JsonObject app = operation.Apps[i];
+                MatchedProcess match = scan.Included[i];
+                bool alreadyGone = false;
+                try
+                {
+                    using (System.Diagnostics.Process check = System.Diagnostics.Process.GetProcessById(match.pid))
+                    {
+                        if (check.HasExited) alreadyGone = true;
+                    }
+                }
+                catch (ArgumentException) { alreadyGone = true; }
+                catch (Exception) { }
+
+                if (alreadyGone)
+                {
+                    app["closeResult"] = "AlreadyExited";
+                    app["error"] = "";
+                    backups.Checkpoint(state);
+                    operation.Report(match.name + " (PID=" + match.pid + ") AlreadyExited ");
+                    continue;
+                }
+
+                if (match.hasMainWindow || string.Equals(match.processName, "sunshine-gui", StringComparison.OrdinalIgnoreCase))
+                {
+                    // A crash between the request and confirmation leaves a visible, uncertain
+                    // item. Never infer a successful close from PID disappearance alone.
+                    app["closeResult"] = "CloseRequested";
+                    backups.Checkpoint(state);
+                }
+                string error;
+                string result = ProcessScanner.Close(match, scan.TimeoutSeconds, out error);
+                app["closeResult"] = result;
+                app["error"] = error;
+                backups.Checkpoint(state);
+                string line = match.name + " (PID=" + match.pid + ") " + result + " " + error;
+                if (result == "ClosedGracefully" || result == "AlreadyExited") operation.Report(line);
+                else operation.Warn(line);
             }
             operation.Result.Completed = true;
         }
@@ -356,11 +439,12 @@ namespace GameModeSwitchApp
                 }
                 if (BackupStore.AppDone(app)) continue;
                 string path = (string)app["executablePath"];
+                bool relaunchElevated = JsonHelper.Optional<bool>(app, "relaunchElevated", false);
                 string result;
                 try
                 {
                     result = running.ContainsKey(path) ? "SkippedAlreadyRunning"
-                        : ProcessScanner.Restart((string)app["processName"], path, config);
+                        : ProcessScanner.Restart((string)app["processName"], path, config, relaunchElevated);
                     if (result == "ManualMissingPath") RecordFailure(app, "无法验证程序路径，请手动检查。");
                 }
                 catch (Exception ex)

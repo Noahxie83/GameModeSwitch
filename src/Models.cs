@@ -30,6 +30,7 @@ namespace GameModeSwitchApp
         public bool excludeSystemProxy;
         public int closeTimeoutSeconds;
         public List<string> excludedKeys;
+        public List<string> includedServiceKeys;
         public List<AppEntry> customApps;
 
         public bool IsExcluded(string key)
@@ -50,12 +51,30 @@ namespace GameModeSwitchApp
             if (excluded) excludedKeys.Add(key);
         }
 
+        public bool IsServiceIncluded(string key)
+        {
+            foreach (string stored in includedServiceKeys)
+                if (string.Equals(stored, key, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            return false;
+        }
+
+        public void SetServiceIncluded(string key, bool included)
+        {
+            includedServiceKeys.RemoveAll(delegate(string stored)
+            {
+                return string.Equals(stored, key, StringComparison.OrdinalIgnoreCase);
+            });
+            if (included) includedServiceKeys.Add(key);
+        }
+
         public AutoConfig()
         {
             version = 2;
             excludeSystemProxy = false;
             closeTimeoutSeconds = 8;
             excludedKeys = new List<string>();
+            includedServiceKeys = new List<string>();
             customApps = new List<AppEntry>();
         }
     }
